@@ -1,0 +1,65 @@
+# WorkSphere AI — local container stack.
+#
+# NOTE ON THE DATABASE: there is intentionally NO database container here.
+# Firestore is a fully managed Google Cloud service — both containers talk to
+# the live Firestore project configured via the Firebase credentials below.
+# (For offline development use the Firebase Emulator Suite directly on the
+# host; it is not part of this production-shaped compose file.)
+#
+# FIREBASE ADMIN CREDENTIALS — two options (see apps/api/.env.example):
+#   A) FIREBASE_SERVICE_ACCOUNT_JSON — put the full JSON into apps/api/.env
+#      (preferred for CI/secrets managers; nothing to mount).
+#   B) FIREBASE_SERVICE_ACCOUNT_PATH=./serviceAccountKey.json — mount the key
+#      file read-only into the container by uncommenting the `volumes` entry
+#      on the api service below. The API runtime workdir is /app/apps/api, so
+#      the relative path "./serviceAccountKey.json" resolves to
+#      /app/apps/api/serviceAccountKey.json.
+#      The key is excluded from the build context by .dockerignore — it is
+#      only ever provided at runtime, never baked into the image.
+#
+# Usage:
+#   cp apps/api/.env.example apps/api/.env   # then fill in real values
+#   docker compose up --build
+#   web → http://localhost:8080 · api → http://localhost:4000
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: worksphere-api:local
+    env_file:
+      - apps/api/.env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      # The web container is published on host port 8080:
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:8080}
+    ports:
+      - "4000:4000"
+    # Option B — mount the service-account key as a read-only secret volume:
+    # volumes:
+    #   - ./apps/api/serviceAccountKey.json:/app/apps/api/serviceAccountKey.json:ro
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      # Vite inlines VITE_* at build time. Values are read from the shell
+      # environment or a `.env` file next to this compose file.
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:4000/api/v1}
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_VAPID_KEY: ${VITE_FIREBASE_VAPID_KEY:-}
+    image: worksphere-web:local
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped

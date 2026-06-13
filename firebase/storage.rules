@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// WorkSphere AI — Cloud Storage security rules.
+//
+// Deny ALL direct client access. Employee documents (contracts, IDs, etc.)
+// are uploaded and downloaded exclusively through the API
+// (POST /employees/:id/documents et al.), which validates permissions
+// (`employee:document:upload`), file type and size, and reads/writes Storage
+// with the Admin SDK — which bypasses these rules. Downloads are served via
+// short-lived signed URLs generated server-side, so clients never need
+// rule-based access. Locking Storage down entirely means a leaked or
+// misconfigured client can never enumerate or fetch HR documents.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
