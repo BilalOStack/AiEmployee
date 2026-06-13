@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="WorkSphere AI">
+  <defs>
+    <linearGradient id="ws-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <!-- rounded-square indigo gradient tile -->
+  <rect width="64" height="64" rx="14" fill="url(#ws-bg)"/>
+  <!-- orbit ring suggesting the "sphere" -->
+  <ellipse cx="32" cy="32" rx="22" ry="9.5" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2.5" transform="rotate(-18 32 32)"/>
+  <!-- W mark -->
+  <path d="M17 23 L24.5 43 L32 28 L39.5 43 L47 23" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- satellite dot on the orbit -->
+  <circle cx="50.5" cy="22.5" r="3" fill="#c7d2fe"/>
+</svg>
