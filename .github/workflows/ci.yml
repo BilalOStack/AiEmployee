@@ -1,0 +1,77 @@
+# WorkSphere AI — continuous integration.
+# Runs on every push / pull request targeting main.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # eslint does not need shared's dist, but building it keeps module
+      # resolution warnings out of the run and matches local behaviour.
+      - name: Build @worksphere/shared
+        run: npm run build --workspace @worksphere/shared
+
+      - name: Lint api + web
+        run: >-
+          npm run lint
+          --workspace @worksphere/api
+          --workspace @worksphere/web
+          --if-present
+
+  build-test:
+    name: Typecheck, test & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # shared must be compiled first — api and web resolve
+      # @worksphere/shared from its dist output.
+      - name: Build @worksphere/shared
+        run: npm run build --workspace @worksphere/shared
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck --workspaces --if-present
+
+      - name: Test (vitest) shared + api + web
+        run: >-
+          npm run test
+          --workspace @worksphere/shared
+          --workspace @worksphere/api
+          --workspace @worksphere/web
+          --if-present
+
+      - name: Build api
+        run: npm run build --workspace @worksphere/api
+
+      - name: Build web
+        run: npm run build --workspace @worksphere/web

@@ -1,0 +1,194 @@
+# WorkSphere AI — release deployment.
+#
+# Triggers: publishing a GitHub Release (or manual dispatch).
+#
+# Required repository secrets / variables:
+#   secrets.GITHUB_TOKEN                — automatic; pushes images to GHCR
+#                                         (needs `packages: write`, set below).
+#   secrets.FIREBASE_TOKEN              — CI token from `firebase login:ci`,
+#                                         used to deploy Firestore/Storage rules
+#                                         and indexes.
+#   vars.FIREBASE_PROJECT_ID            — the Firebase project to deploy to.
+#   vars.VITE_API_URL                   — public base URL of the API
+#                                         (e.g. https://api.example.com/api/v1).
+#   secrets.VITE_FIREBASE_API_KEY       — Firebase web config. These values are
+#   secrets.VITE_FIREBASE_AUTH_DOMAIN     embedded in the public JS bundle (the
+#   secrets.VITE_FIREBASE_PROJECT_ID      Firebase web config is not sensitive),
+#   secrets.VITE_FIREBASE_STORAGE_BUCKET  but secrets keep them out of the repo.
+#   secrets.VITE_FIREBASE_MESSAGING_SENDER_ID
+#   secrets.VITE_FIREBASE_APP_ID
+#   secrets.VITE_FIREBASE_VAPID_KEY
+#
+# For the commented deployment templates at the bottom you would additionally
+# need (depending on the target): GCP_WORKLOAD_IDENTITY_PROVIDER /
+# GCP_SERVICE_ACCOUNT (Cloud Run) or SSH_HOST / SSH_USER / SSH_PRIVATE_KEY (VPS).
+
+name: Deploy
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────────────
+  # Build & push both Docker images to GitHub Container Registry.
+  # Images: ghcr.io/<owner>/<repo>-api and ghcr.io/<owner>/<repo>-web,
+  # tagged `latest` + the full commit SHA.
+  # ──────────────────────────────────────────────────────────────────────────
+  docker-images:
+    name: Build & push Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── API image ──────────────────────────────────────────────────────────
+      - name: Docker metadata (api)
+        id: meta-api
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}-api
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long
+
+      - name: Build & push api image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: ${{ steps.meta-api.outputs.tags }}
+          labels: ${{ steps.meta-api.outputs.labels }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      # ── Web image ──────────────────────────────────────────────────────────
+      - name: Docker metadata (web)
+        id: meta-web
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}-web
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long
+
+      - name: Build & push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: ${{ steps.meta-web.outputs.tags }}
+          labels: ${{ steps.meta-web.outputs.labels }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+          build-args: |
+            VITE_API_URL=${{ vars.VITE_API_URL }}
+            VITE_FIREBASE_API_KEY=${{ secrets.VITE_FIREBASE_API_KEY }}
+            VITE_FIREBASE_AUTH_DOMAIN=${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+            VITE_FIREBASE_PROJECT_ID=${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+            VITE_FIREBASE_STORAGE_BUCKET=${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+            VITE_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+            VITE_FIREBASE_APP_ID=${{ secrets.VITE_FIREBASE_APP_ID }}
+            VITE_FIREBASE_VAPID_KEY=${{ secrets.VITE_FIREBASE_VAPID_KEY }}
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Deploy Firestore security rules, composite indexes and Storage rules.
+  # Rules are the safety net behind the API (Admin SDK bypasses them) — they
+  # MUST ship with every release, hence continue-on-error: false.
+  # ──────────────────────────────────────────────────────────────────────────
+  firebase-rules:
+    name: Deploy Firestore & Storage rules
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install firebase-tools
+        run: npm install --global firebase-tools
+
+      - name: Deploy rules & indexes
+        working-directory: firebase
+        run: >-
+          firebase deploy
+          --only firestore:rules,storage,firestore:indexes
+          --project "${{ vars.FIREBASE_PROJECT_ID }}"
+          --non-interactive
+          --force
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # TODO: choose ONE of the deployment templates below, uncomment it and fill
+  # in the TODO markers. Both consume the images pushed by `docker-images`.
+  # ──────────────────────────────────────────────────────────────────────────
+
+  # ── Option A: Google Cloud Run ──────────────────────────────────────────────
+  # deploy-cloud-run:
+  #   name: Deploy api to Cloud Run
+  #   runs-on: ubuntu-latest
+  #   needs: [docker-images]
+  #   permissions:
+  #     contents: read
+  #     id-token: write          # workload identity federation
+  #   steps:
+  #     - uses: google-github-actions/auth@v2
+  #       with:
+  #         # TODO: create a workload identity pool + provider and a deployer
+  #         # service account with roles/run.admin + roles/iam.serviceAccountUser.
+  #         workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  #         service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+  #
+  #     - uses: google-github-actions/deploy-cloudrun@v2
+  #       with:
+  #         service: worksphere-api            # TODO: your Cloud Run service name
+  #         region: europe-west1               # TODO: your region
+  #         image: ghcr.io/${{ github.repository }}-api:sha-${{ github.sha }}
+  #         # TODO: Cloud Run pulls from GHCR only via an Artifact Registry
+  #         # remote repository — either configure one, or push to
+  #         # <region>-docker.pkg.dev instead of GHCR above.
+  #         # TODO: map env vars/secrets (FIREBASE_SERVICE_ACCOUNT_JSON,
+  #         # JWT_*, OPENAI_API_KEY, SMTP_*) via Secret Manager:
+  #         # secrets: |
+  #         #   FIREBASE_SERVICE_ACCOUNT_JSON=worksphere-sa-key:latest
+
+  # ── Option B: any VPS over SSH (docker compose pull && up) ─────────────────
+  # deploy-vps:
+  #   name: Deploy to VPS via SSH
+  #   runs-on: ubuntu-latest
+  #   needs: [docker-images]
+  #   steps:
+  #     - uses: appleboy/ssh-action@v1
+  #       with:
+  #         host: ${{ secrets.SSH_HOST }}          # TODO: server hostname/IP
+  #         username: ${{ secrets.SSH_USER }}      # TODO: deploy user
+  #         key: ${{ secrets.SSH_PRIVATE_KEY }}    # TODO: private key (read-only deploy user)
+  #         script: |
+  #           # TODO: the server needs a checkout (or copy) of docker-compose.yml,
+  #           # apps/api/.env with production values, and a `docker login ghcr.io`
+  #           # (use a PAT with read:packages).
+  #           cd /opt/worksphere
+  #           docker compose pull
+  #           docker compose up -d --remove-orphans
+  #           docker image prune -f
