@@ -1,0 +1,3 @@
+# WorkSphere AI is an internal HR tool — keep it out of search indexes.
+User-agent: *
+Disallow: /
