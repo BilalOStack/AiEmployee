@@ -1,0 +1,46 @@
+rules_version = '2';
+
+// WorkSphere AI — Firestore security rules.
+//
+// Architecture: ALL writes and almost all reads go through the Express API,
+// which uses the Firebase Admin SDK. The Admin SDK BYPASSES these rules, so
+// the rules' job is to lock the database against direct client access. The
+// only client-side reads are the two real-time subscriptions below, made by
+// the web app with the Firebase client SDK (a live Firebase Auth session is
+// kept alive specifically for this — see docs/API.md, Auth section).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── notifications/{id} ──────────────────────────────────────────────
+    // The web client subscribes via onSnapshot(query(notifications,
+    // where('userId', '==', uid))) for real-time in-app notifications.
+    // A user may only read notifications addressed to them; the query's
+    // userId filter makes list reads provably owner-scoped.
+    // Writes (create/mark-read/broadcast) happen exclusively via the API.
+    match /notifications/{id} {
+      allow read: if request.auth != null
+                  && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // ── users/{uid} ─────────────────────────────────────────────────────
+    // A signed-in user may read ONLY their own user document (e.g. to
+    // observe live role/isActive changes). All mutations — registration,
+    // role changes, deactivation — are performed by the API.
+    match /users/{uid} {
+      allow read: if request.auth != null
+                  && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // ── everything else: server-only ────────────────────────────────────
+    // employees, departments, attendance, leaveRequests, leaveBalances,
+    // contracts, auditLogs, aiConversations, refreshTokens, fcmTokens,
+    // companySettings (and all subcollections) are never touched by
+    // clients directly. Default deny ALL reads and writes.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
