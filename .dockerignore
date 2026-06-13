@@ -1,0 +1,38 @@
+# WorkSphere AI — Docker build context exclusions (both images build from the
+# repo root, so this single file governs the context for api and web).
+
+# Dependencies & build output (reinstalled / rebuilt inside the image)
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+**/.vite
+
+# Secrets & local environment — NEVER bake these into an image
+**/.env
+**/.env.*
+!**/.env.example
+**/serviceAccountKey.json
+**/*.pem
+
+# VCS / CI / tooling
+.git
+.gitignore
+.github
+.husky
+.vscode
+.idea
+
+# Docs & prose (package files like package.json are NOT excluded)
+docs
+**/*.md
+
+# Logs & OS noise
+**/*.log
+**/.DS_Store
+Thumbs.db
+
+# Docker files themselves (not needed inside the context)
+docker-compose.yml
+**/Dockerfile
+.dockerignore
